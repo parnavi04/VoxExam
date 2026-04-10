@@ -64,6 +64,12 @@ def _piper_render(text: str, language: str, speed: float) -> tuple[np.ndarray, i
     voice = PIPER_VOICE_EN if language == "en" else PIPER_VOICE_MR
     length_scale = str(round(1.0 / max(speed, 0.1), 3))   # Piper: higher = slower
 
+    # ── FIXED: Clean the text before sending to Piper ──
+    # Tesseract leaves raw '\n' newlines inside the sentences.
+    # Piper chokes on these and crashes silently. We must flatten the text.
+    clean_text = text.replace("\n", " ").replace("\r", " ").strip()
+    clean_text = " ".join(clean_text.split())  # Removes accidental double spaces
+
     cmd = [
         PIPER_EXE,
         "--model", voice,
@@ -73,13 +79,15 @@ def _piper_render(text: str, language: str, speed: float) -> tuple[np.ndarray, i
 
     result = subprocess.run(
         cmd,
-        input=text.encode("utf-8"),
+        input=clean_text.encode("utf-8"),
         capture_output=True,
         timeout=30,
     )
 
     if result.returncode != 0:
-        raise RuntimeError(f"Piper error: {result.stderr.decode()}")
+        # Added error ignoring just in case Piper spits out weird Windows characters
+        err_msg = result.stderr.decode('utf-8', errors='ignore')
+        raise RuntimeError(f"Piper error: {err_msg}")
 
     # Piper --output_raw gives 16-bit PCM @ 22050 Hz mono
     raw = np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
@@ -169,9 +177,18 @@ def audio_engine_thread() -> None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def enqueue(text: str, earcon: str | None = None, priority: bool = False) -> None:
-    """Add a TTS item to the queue. If queue is full, flush stale items first."""
-    if app_state.tts_queue.qsize() >= TTS_QUEUE_MAX_SIZE:
-        _flush_queue()
+    """Add a TTS item to the queue. Safely prevents infinite growth without wiping active questions."""
+    
+    # ── FIXED: Do not flush the entire queue on overflow. ──
+    # Instead, if the queue gets absurdly large (e.g., stuck), just drop 
+    # the single oldest item to make room, rather than destroying the whole block.
+    # We use a hardcoded safe limit (50) to easily accommodate the Q + 4 Options burst.
+    if app_state.tts_queue.qsize() >= 50:
+        try:
+            app_state.tts_queue.get_nowait()
+            app_state.tts_queue.task_done()
+        except Exception:
+            pass
 
     app_state.tts_queue.put({
         "text":     text,
@@ -179,7 +196,6 @@ def enqueue(text: str, earcon: str | None = None, priority: bool = False) -> Non
         "speed":    app_state.tts_speed,
         "earcon":   earcon,
     })
-
 
 def _flush_queue() -> None:
     """Discard all pending items in the TTS queue."""

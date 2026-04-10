@@ -76,18 +76,45 @@ def _preprocess(img: Image.Image) -> Image.Image:
 def _ocr_with_confidence(img: Image.Image) -> tuple[str, float]:
     """
     Run Tesseract and compute average per-word confidence.
-    Returns (text, avg_confidence).
+    Reconstructs newlines properly using Tesseract line data.
     """
     lang = TESSERACT_LANG_EN if app_state.current_language == "en" else TESSERACT_LANG_MR
 
     data = pytesseract.image_to_data(
-        img, lang=lang, output_type=pytesseract.Output.DICT
+        img, 
+        lang=lang, 
+        config='--psm 6', 
+        output_type=pytesseract.Output.DICT
     )
-    words      = [w for w in data["text"]  if w.strip()]
-    confidences = [c for c, w in zip(data["conf"], data["text"]) if w.strip() and c != -1]
+    
+    lines = []
+    current_line = []
+    last_line_num = -1
+    confidences = []
 
-    text       = " ".join(words)
-    avg_conf   = sum(confidences) / len(confidences) if confidences else 0.0
+    # Iterate through extracted text blocks and reconstruct proper lines
+    for i, w in enumerate(data["text"]):
+        word = w.strip()
+        if word:
+            line_num = data["line_num"][i]
+            conf = data["conf"][i]
+            
+            if conf != -1:
+                confidences.append(conf)
+
+            if line_num != last_line_num:
+                if current_line:
+                    lines.append(" ".join(current_line))
+                current_line = []
+                last_line_num = line_num
+            
+            current_line.append(word)
+
+    if current_line:
+        lines.append(" ".join(current_line))
+
+    text = "\n".join(lines)
+    avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
     return text, avg_conf
 
 
@@ -164,6 +191,16 @@ def screen_pipeline_thread() -> None:
 
         # 6. Parse MCQ
         parsed = parse_mcq(ocr_text)
+
+        # ─── DEBUG PRINTS ADDED HERE ─────────────────────────────────
+        print("\n" + "═"*60)
+        print("========== RAW TESSERACT TEXT ==========")
+        print(ocr_text)
+        print("========== PARSED DICTIONARY ==========")
+        print(parsed)
+        print("═"*60 + "\n")
+        # ─────────────────────────────────────────────────────────────
+
         q_num  = parsed.get("question_number")
 
         # 7. Duplicate question guard

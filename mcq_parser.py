@@ -10,8 +10,12 @@ from typing import Optional
 _QNUM_PATTERN    = re.compile(
     r"(?:Q\s*\.?\s*|Question\s*)(\d+)\s*[.:\)]\s*", re.IGNORECASE
 )
+
+# FIX APPLIED HERE: 
+# Changed \s+ to \s* to allow for missing spaces after the parenthesis (OCR center-align bug)
+# Added \s* before the punctuation to catch "A )" misreads.
 _OPTION_PATTERN  = re.compile(
-    r"(?<!\w)([A-Da-d])[\.:\)]\s+"
+    r"(?<!\w)([A-Da-d])\s*[\.:\)]\s*"
 )
 _OPTION_LABELS   = ["A", "B", "C", "D"]
 
@@ -76,7 +80,7 @@ def _clean(text: str) -> str:
     text = re.sub(r"[ \t]+",  " ", text)
     text = re.sub(r"\n{2,}",  "\n", text)
     # Fix common OCR mistakes: '0' → 'O', '1' → 'I' in option labels
-    text = re.sub(r"(?<!\w)([0O])[\.:\)]\s+", r"O. ", text)
+    text = re.sub(r"(?<!\w)([0O])\s*[\.:\)]\s*", r"O. ", text)
     return text.strip()
 
 
@@ -88,6 +92,8 @@ if __name__ == "__main__":
         "Q 7) Which key is used to undo?\nA. Ctrl+Z\nB. Ctrl+Y\nC. Ctrl+X\nD. Ctrl+V",
         "This screen is just a loading message with no question.",
         "Q.1. The first computer was invented by ___.\nA) Charles Babbage\nB) Bill Gates\nC) Alan Turing\nD) Steve Jobs",
+        # Added stress test for the OCR missing spaces bug
+        "Question 9: Missing space test\nA)Apple\nB) Banana\nC )Cherry\nD)Date"
     ]
 
     for i, s in enumerate(samples, 1):
